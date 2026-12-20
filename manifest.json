@@ -1,14 +1,14 @@
 {
   "name": "Nova Gênesis — Ficha",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "manifest_version": 1,
   "author": "Brenno",
   "description": "Ficha de personagem do RPG Nova Gênesis.",
-  "icon": "/icon.svg",
+  "icon": "/Ficha-nova-Genesis/icon.svg",
   "action": {
     "title": "Ficha Nova Gênesis",
-    "icon": "/icon.svg",
-    "popover": "/index.html",
+    "icon": "/Ficha-nova-Genesis/icon.svg",
+    "popover": "/Ficha-nova-Genesis/index.html",
     "width": 900,
     "height": 720
   }
