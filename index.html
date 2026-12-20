@@ -3814,6 +3814,7 @@
     }
 
     let char = loadCharacter();
+    window.__charName = () => (char && char.name) || '';
 
     function loadCharacter() {
       try {
@@ -6752,6 +6753,7 @@
         `<div class="flex items-center"><span class="text-2xl font-fantasy font-bold gold-text">${R.autoFail ? 'FALHA' : total}</span> <span class="text-xs text-[#a69e8e] ml-2">(1d20 [${d20}] ${sign})</span> ${critTag}</div>${R.txt}`,
         `/r ${R.vtt}${sign} [${label}]`
       );
+      if (label === 'Iniciativa' && !R.autoFail && typeof window.__obrInit === 'function') window.__obrInit(total);
     }
 
     function rollWeaponAttack(itemId) {
@@ -6813,6 +6815,10 @@
       }
 
       toast.classList.remove('opacity-0', 'translate-y-4');
+      // Owlbear Rodeo: toda rolagem (as que têm comando VTT) vai para a mesa
+      if (vttCmd && typeof window.__obrSend === 'function') {
+        try { const tmp = document.createElement('div'); tmp.innerHTML = htmlBody; window.__obrSend(title, tmp.textContent.replace(/\s+/g, ' ').trim()); } catch (e) { }
+      }
       if (toastTimer) clearTimeout(toastTimer);
       toastTimer = setTimeout(hideToast, 6500);
     }
@@ -6936,6 +6942,40 @@
       initSelects();
       recalcAll();
     });
+  </script>
+  <!-- Integração com o Owlbear Rodeo (só ativa quando a ficha abre dentro do Owlbear) -->
+  <script type="module">
+    try {
+      const { default: OBR } = await import('https://cdn.jsdelivr.net/npm/@owlbear-rodeo/sdk@3/+esm');
+      if (OBR.isAvailable) {
+        OBR.onReady(async () => {
+          const CH = 'nova-genesis/rolagem';
+          const INIT = 'rodeo.owlbear.initiative-tracker/metadata';
+          let playerName = '';
+          try { playerName = await OBR.player.getName(); } catch (e) { }
+          const who = () => ((window.__charName && window.__charName()) || playerName || 'Personagem');
+          window.__obrSend = (title, text) => {
+            const msg = { who: who(), title: String(title).slice(0, 80), text: String(text).slice(0, 180) };
+            OBR.broadcast.sendMessage(CH, msg, { destination: 'ALL' }).catch(() => { });
+          };
+          window.__obrInit = async (total) => {
+            try {
+              const sel = await OBR.player.getSelection();
+              if (sel && sel.length) {
+                await OBR.scene.items.updateItems(sel, items => { items.forEach(it => { it.metadata[INIT] = { count: String(total), active: false }; }); });
+                OBR.notification.show(`Iniciativa ${total} colocada no Rastreador de Iniciativas.`, 'SUCCESS');
+              } else {
+                OBR.notification.show('Dica: selecione o seu token no mapa antes de rolar a Iniciativa para ela entrar no Rastreador.', 'INFO');
+              }
+            } catch (e) { }
+          };
+          const badge = document.createElement('div');
+          badge.textContent = '🦉 Conectado ao Owlbear — suas rolagens aparecem para a mesa';
+          badge.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:60;font:600 11px sans-serif;color:#cfe8d4;background:#14321f;border:1px solid #2f7a4a;border-radius:6px;padding:3px 8px;opacity:.9;pointer-events:none';
+          document.body.appendChild(badge);
+        });
+      }
+    } catch (e) { /* fora do Owlbear ou sem internet: a ficha funciona normalmente */ }
   </script>
 </body>
 </html>

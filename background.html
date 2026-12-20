@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>Nova Gênesis — mesa</title></head>
+<body>
+<script type="module">
+  import OBR from 'https://cdn.jsdelivr.net/npm/@owlbear-rodeo/sdk@3/+esm';
+  OBR.onReady(() => {
+    OBR.broadcast.onMessage('nova-genesis/rolagem', (ev) => {
+      const m = ev.data || {};
+      const t = `🎲 ${m.who || 'Alguém'} — ${m.title || 'Rolagem'}: ${m.text || ''}`;
+      const v = /FALHA CRÍTICA|☠/.test(t) ? 'ERROR' : (/CRÍTICO|★/.test(t) ? 'SUCCESS' : 'DEFAULT');
+      OBR.notification.show(t.slice(0, 240), v);
+    });
+  });
+</script>
+</body></html>
