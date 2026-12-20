@@ -729,6 +729,7 @@
       </nav>
       <div data-sub="mochila" class="space-y-4">
 
+      <div id="pendingGifts" class="hidden"></div>
       <!-- CARTEIRA MONETÁRIA & PEDRAS DE MANA (compacta) -->
       <div class="obsidian-panel grimoire-frame rounded-xl px-4 py-2.5 space-y-2">
         <div class="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -751,6 +752,7 @@
               </label>
           <span class="text-xs text-[#a69e8e] ml-auto">Total: <strong id="totalGoldDisplay" class="gold-text">0.00 PO</strong></span>
           <button onclick="consolidateCoins()" class="text-sky-400 hover:underline text-[11px]" title="Junta o troco em moedas maiores">↻ Juntar troco</button>
+          <button id="giveCoinsBtn" onclick="openGiveModal(null)" class="hidden px-2 py-0.5 rounded bg-emerald-950/70 border border-emerald-600/40 text-emerald-300 text-[11px]" title="Dar moedas a outro personagem da mesa (Owlbear)">🤝 Dar moedas</button>
         </div>
         <div class="flex flex-wrap items-center gap-2 pt-2 border-t border-[#3a2f1d]/70">
           <span class="text-xs font-bold text-cyan-300" title="Clique em ⚡ para absorver a pedra e recuperar MP (ela se estilhaça)">💎 Pedras de Mana</span>
@@ -5768,7 +5770,83 @@
     function setInvFilter(f) { const v = viewPrefs(); v.invFilter = f; saveViewPrefs(v); renderInventory(); }
     function toggleInvView() { const v = viewPrefs(); v.invCards = !v.invCards; saveViewPrefs(v); renderInventory(); }
     document.addEventListener('DOMContentLoaded', applyInvSub);
+    // ===== Troca de itens e moedas entre personagens (Owlbear Rodeo) =====
+    function giveBtn(item, big) {
+      if (!window.__obrOn || item.equipped) return '';
+      return `<button onclick="openGiveModal('${item.id}')" class="${big ? 'px-2 py-1 rounded-lg text-xs' : 'px-2 py-0.5 rounded'} bg-emerald-950/70 hover:bg-emerald-900 text-emerald-300" title="Dar este item a outro personagem da mesa">🤝 Dar</button>`;
+    }
+    function openGiveModal(itemId) {
+      const players = (window.__obrPlayers || []);
+      const it = itemId ? char.inventory.find(i => i.id === itemId) : null;
+      let m = document.getElementById('giveModal');
+      if (!m) { m = document.createElement('div'); m.id = 'giveModal'; m.className = 'fixed inset-0 z-[70] bg-black/80 flex items-center justify-center p-4'; document.body.appendChild(m); }
+      const opts = players.map(p => `<option value="${p.id}">${p.char ? p.char + ' (' + p.name + ')' : p.name}</option>`).join('');
+      const body = !players.length ? '<p class="text-xs text-rose-300">Ninguém mais está na sala agora. A outra pessoa precisa estar com a sala aberta.</p>'
+        : it ? `<label class="block text-xs text-[#a69e8e] mt-2">Quantidade (você tem ${it.qty || 1})</label><input id="giveQty" type="number" min="1" max="${it.qty || 1}" value="1" class="w-24 text-center">`
+        : `<div class="grid grid-cols-4 gap-2 mt-2">${['PO', 'PP', 'PB', 'PL'].map(c => `<label class="text-[11px] text-[#a69e8e]">${c}<input id="giveC_${c}" type="number" min="0" max="${char.coins[c] || 0}" value="0" class="w-full text-center"></label>`).join('')}</div>`;
+      m.innerHTML = `<div class="obsidian-panel rounded-xl p-4 w-full max-w-sm border border-[#d4af37]/40">
+        <h3 class="font-fantasy gold-text font-bold">🤝 Dar ${it ? it.name : 'moedas'}</h3>
+        ${players.length ? `<label class="block text-xs text-[#a69e8e] mt-3">Para quem</label><select id="giveTo" class="w-full">${opts}</select>` : ''}
+        ${body}
+        <div class="flex justify-end gap-2 mt-4"><button onclick="document.getElementById('giveModal').remove()" class="px-3 py-1 rounded bg-slate-800 text-slate-300 text-xs">Cancelar</button>
+        ${players.length ? `<button onclick="confirmGive(${it ? `'${it.id}'` : 'null'})" class="px-3 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-bold text-xs">Enviar</button>` : ''}</div></div>`;
+    }
+    function confirmGive(itemId) {
+      const to = (document.getElementById('giveTo') || {}).value; if (!to || typeof window.__obrGive !== 'function') return;
+      const target = (window.__obrPlayers || []).find(p => p.id === to) || {};
+      const toName = target.char || target.name || 'outro personagem';
+      let payload, desc;
+      if (itemId) {
+        const it = char.inventory.find(i => i.id === itemId); if (!it) return;
+        const have = parseInt(it.qty) || 1, q = Math.max(1, Math.min(have, parseInt(document.getElementById('giveQty').value) || 1));
+        const copy = JSON.parse(JSON.stringify(it)); delete copy.equipped; delete copy.inBag; copy.qty = q;
+        if (q >= have) char.inventory = char.inventory.filter(i => i !== it); else it.qty = have - q;
+        payload = { kind: 'item', item: copy }; desc = `${q}× ${it.name}`;
+      } else {
+        const coins = {}; let any = false;
+        ['PO', 'PP', 'PB', 'PL'].forEach(c => { const v = Math.max(0, Math.min(char.coins[c] || 0, parseInt((document.getElementById('giveC_' + c) || {}).value) || 0)); coins[c] = v; if (v) any = true; });
+        if (!any) return;
+        ['PO', 'PP', 'PB', 'PL'].forEach(c => char.coins[c] -= coins[c]);
+        payload = { kind: 'coins', coins }; desc = ['PO', 'PP', 'PB', 'PL'].filter(c => coins[c]).map(c => coins[c] + ' ' + c).join(', ');
+      }
+      window.__obrGive(to, payload, desc, toName);
+      document.getElementById('giveModal').remove();
+      saveCharacter(); recalcAll();
+      showToast('Item enviado', `Você deu <strong>${desc}</strong> para <strong>${toName}</strong>. Se a pessoa recusar, volta para você.`);
+    }
+    function readPendingGifts() { try { return JSON.parse(localStorage.getItem('ng_pending_gifts') || '[]'); } catch (e) { return []; } }
+    function renderPendingGifts() {
+      const box = document.getElementById('pendingGifts'); if (!box) return;
+      const coinBtn = document.getElementById('giveCoinsBtn'); if (coinBtn) coinBtn.classList.toggle('hidden', !window.__obrOn);
+      const L = readPendingGifts();
+      if (!L.length) { box.className = 'hidden'; box.innerHTML = ''; return; }
+      box.className = 'obsidian-panel rounded-xl px-4 py-2.5 border border-emerald-600/50 space-y-1.5';
+      box.innerHTML = `<div class="font-fantasy text-sm font-bold text-emerald-300">📦 Itens recebidos</div>` + L.map(g => `<div class="flex flex-wrap items-center gap-2 text-xs">
+        <span><strong>${g.from}</strong>${g.back ? ' devolveu' : ' te deu'}: <strong class="gold-text">${g.desc}</strong></span>
+        <span class="ml-auto flex gap-1"><button onclick="acceptGift('${g.gid}')" class="px-2 py-0.5 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-bold">Aceitar</button>
+        ${g.back ? '' : `<button onclick="refuseGift('${g.gid}')" class="px-2 py-0.5 rounded bg-rose-950/70 text-rose-300">Recusar</button>`}</span></div>`).join('');
+    }
+    function takeGift(gid) { const L = readPendingGifts(); const g = L.find(x => x.gid === gid); localStorage.setItem('ng_pending_gifts', JSON.stringify(L.filter(x => x.gid !== gid))); return g; }
+    function acceptGift(gid) {
+      const g = takeGift(gid); if (!g) return;
+      if (g.kind === 'item' && g.item) {
+        const it = Object.assign({}, g.item, { id: 'inv_' + Date.now() + '_' + Math.random().toString(36).substr(2, 5), equipped: false });
+        const same = char.inventory.find(i => i.name === it.name && (i.quality || '') === (it.quality || '') && !i.equipped && !(i.runes || []).length && !(it.runes || []).length && i.cat === it.cat);
+        if (same && !it.slot || same && it.slot === 'none') same.qty = (parseInt(same.qty) || 1) + (parseInt(it.qty) || 1); else char.inventory.push(it);
+      } else if (g.kind === 'coins' && g.coins) ['PO', 'PP', 'PB', 'PL'].forEach(c => char.coins[c] = (char.coins[c] || 0) + (parseInt(g.coins[c]) || 0));
+      saveCharacter(); recalcAll(); renderPendingGifts();
+      showToast('Item recebido', `<strong>${g.desc}</strong> entrou na sua mochila.`);
+    }
+    function refuseGift(gid) {
+      const g = takeGift(gid); if (!g) return;
+      if (typeof window.__obrGive === 'function') window.__obrGive(g.fromId, { kind: g.kind, item: g.item, coins: g.coins, back: true }, g.desc, g.from);
+      renderPendingGifts();
+      showToast('Item recusado', `<strong>${g.desc}</strong> foi devolvido para ${g.from}.`);
+    }
+    window.__ngGiftsChanged = () => { renderPendingGifts(); };
+
     function renderInventory() {
+      renderPendingGifts();
       const list = document.getElementById('inventoryList');
       if (char.inventory.length === 0) {
         list.innerHTML = `<div class="col-span-full text-center py-6 text-xs text-slate-500 bg-[#0c0a11] rounded-xl border border-dashed border-[#3a2f1d]">Sua mochila está vazia. Compre equipamentos na aba 🛒 Mercado ou crie itens personalizados.</div>`;
@@ -5801,7 +5879,7 @@
           <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
             <span class="ctitle font-semibold text-slate-100 text-xs" onclick="toggleCard(this)">${item.name}${item.quality && item.quality !== 'Normal' ? ` <span class="text-[10px] ${QUALITY_COLOR[item.quality] || ''}">[${item.quality}]</span>` : ''}</span>
             <span class="text-[#a69e8e]">×${item.qty}${w ? ' • ' + (Math.round(w * 100) / 100) + ' kg' : ''}${canEquip ? ' • ' + SLOT_LABELS[item.slot] : ''}${item.attune ? ' • ★' : ''}${(item.runes || []).length ? ' • ᚱ' + item.runes.length : ''}</span>
-            <span class="ml-auto flex flex-wrap gap-1">${eqBtn}${sell}${bag}
+            <span class="ml-auto flex flex-wrap gap-1">${eqBtn}${sell}${bag}${giveBtn(item, false)}
               <button onclick="openItemModal('${item.id}')" class="edit-only px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300" title="Editar">✎</button>
               <button onclick="deleteInventoryItem('${item.id}')" class="px-1.5 py-0.5 rounded bg-rose-950/70 hover:bg-rose-900 text-rose-300" title="Remover">✕</button></span>
           </div>
@@ -5841,6 +5919,7 @@
                 </button>
               `}
               <div class="flex items-center gap-1.5 ml-auto">
+                ${giveBtn(item, true)}
                 ${!item.equipped && sellValuePO(item) > 0 ? `<button onclick="sellInventoryItem('${item.id}')" class="px-2 py-1 rounded-lg bg-amber-950/70 hover:bg-amber-900 text-amber-300 text-xs" title="Venda em loja: 50% do preço base x qualidade (60% com Comércio e Avaliação Treinado, 65% com Mercador / Avaliador; não acumulam)">Vender ${fmtPO(sellValuePO(item))}</button>` : ''}
                 ${!item.equipped && !item.bagCap && !item.carryB && char.inventory.some(b => (parseFloat(b.bagCap) || 0) > 0 && !b.inBag) ? `<button onclick="toggleBag('${item.id}')" class="px-2 py-1 rounded-lg ${item.inBag ? 'bg-indigo-800 text-indigo-100' : 'bg-indigo-950/70 text-indigo-300'} hover:bg-indigo-900 text-xs" title="Itens na bolsa dimensional não pesam (até a capacidade da bolsa)">${item.inBag ? 'Tirar da bolsa' : 'Guardar na bolsa'}</button>` : ''}
                 <button onclick="openItemModal('${item.id}')" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs">
@@ -6969,10 +7048,51 @@
               }
             } catch (e) { }
           };
-          const badge = document.createElement('div');
-          badge.textContent = '🦉 Conectado ao Owlbear — suas rolagens aparecem para a mesa';
-          badge.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:60;font:600 11px sans-serif;color:#cfe8d4;background:#14321f;border:1px solid #2f7a4a;border-radius:6px;padding:3px 8px;opacity:.9;pointer-events:none';
-          document.body.appendChild(badge);
+          // Troca de itens e moedas entre personagens
+          const TR = 'nova-genesis/troca';
+          let myId = ''; try { myId = await OBR.player.getId(); } catch (e) { }
+          const mapPlayers = ps => (ps || []).map(p => ({ id: p.id, name: p.name, char: ((p.metadata || {})['nova-genesis/char']) || '' }));
+          try { window.__obrPlayers = mapPlayers(await OBR.party.getPlayers()); } catch (e) { window.__obrPlayers = []; }
+          OBR.party.onChange(ps => { window.__obrPlayers = mapPlayers(ps); });
+          let lastName = '';
+          const pushName = () => { const n = (window.__charName && window.__charName()) || ''; if (n !== lastName) { lastName = n; OBR.player.setMetadata({ 'nova-genesis/char': n }).catch(() => { }); } };
+          pushName(); setInterval(pushName, 5000);
+          window.__obrGive = (to, payload, desc, toName) => {
+            const gid = 'g' + Date.now() + Math.random().toString(36).slice(2, 7);
+            OBR.broadcast.sendMessage(TR, Object.assign({ to, fromId: myId, from: who(), gid, desc }, payload), { destination: 'REMOTE' }).catch(() => { });
+            OBR.broadcast.sendMessage(CH, { who: who(), title: 'Troca', text: `${payload.back ? 'devolveu' : 'deu'} ${desc} para ${toName}` }, { destination: 'ALL' }).catch(() => { });
+          };
+          window.__obrOn = true;
+          OBR.broadcast.onMessage(TR, () => setTimeout(() => window.__ngGiftsChanged && window.__ngGiftsChanged(), 200));
+          window.addEventListener('storage', ev => { if (ev.key === 'ng_pending_gifts' && window.__ngGiftsChanged) window.__ngGiftsChanged(); });
+          try { window.renderInventory && window.renderInventory(); } catch (e) { }
+
+          // Log da Mesa: o background.html grava todas as rolagens da sala no navegador; aqui mostramos
+          const LOGK = 'ng_mesa_log';
+          const readLog = () => { try { return JSON.parse(localStorage.getItem(LOGK) || '[]'); } catch (e) { return []; } };
+          const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.style.cssText = 'position:fixed;left:8px;bottom:8px;z-index:61;font:600 11px sans-serif;color:#cfe8d4;background:#14321f;border:1px solid #2f7a4a;border-radius:6px;padding:4px 9px;cursor:pointer';
+          const panel = document.createElement('div');
+          panel.style.cssText = 'position:fixed;left:8px;bottom:36px;z-index:61;width:min(420px,92vw);max-height:60vh;overflow:auto;background:#13111a;border:1px solid #5a4a24;border-radius:8px;box-shadow:0 8px 30px rgba(0,0,0,.6);display:none;font:12px sans-serif;color:#e8e0cc';
+          let open = false;
+          const render = () => {
+            const L = readLog();
+            btn.textContent = `🦉 Owlbear • 📜 Log da Mesa (${L.length})`;
+            if (!open) return;
+            const rows = L.slice().reverse().map(e => {
+              const h = new Date(e.t).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+              const col = /FALHA CRÍTICA|☠/.test(e.text) ? '#fda4af' : (/CRÍTICO|★/.test(e.text) ? '#86efac' : '#f3dfa0');
+              return `<div style="padding:6px 10px;border-top:1px solid #2a2433"><div style="color:#a69e8e;font-size:10px">${h} • <b style="color:#e8e0cc">${esc(e.who)}</b></div><div><b style="color:${col}">${esc(e.title)}</b>: ${esc(e.text)}</div></div>`;
+            }).join('') || '<div style="padding:10px;color:#a69e8e">Nenhuma rolagem ainda nesta sessão.</div>';
+            panel.innerHTML = `<div style="position:sticky;top:0;background:#1d1a26;padding:6px 10px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #5a4a24"><b style="color:#f3dfa0">📜 Log da Mesa</b><button type="button" id="ngLogClear" style="font-size:10px;color:#fda4af;background:none;border:1px solid #7f1d1d;border-radius:4px;padding:1px 6px;cursor:pointer">Limpar</button></div>${rows}`;
+            const c = panel.querySelector('#ngLogClear'); if (c) c.onclick = () => { localStorage.setItem(LOGK, '[]'); render(); };
+          };
+          btn.onclick = () => { open = !open; panel.style.display = open ? 'block' : 'none'; render(); };
+          document.body.appendChild(panel); document.body.appendChild(btn); render();
+          window.addEventListener('storage', ev => { if (ev.key === LOGK) render(); });
+          OBR.broadcast.onMessage(CH, () => setTimeout(render, 150));
         });
       }
     } catch (e) { /* fora do Owlbear ou sem internet: a ficha funciona normalmente */ }

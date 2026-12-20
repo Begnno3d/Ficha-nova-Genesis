@@ -3,12 +3,30 @@
 <body>
 <script type="module">
   import OBR from 'https://cdn.jsdelivr.net/npm/@owlbear-rodeo/sdk@3/+esm';
-  OBR.onReady(() => {
+  const LOGK = 'ng_mesa_log', GIFTK = 'ng_pending_gifts';
+  const read = k => { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch (e) { return []; } };
+  OBR.onReady(async () => {
+    let myId = ''; try { myId = await OBR.player.getId(); } catch (e) { }
     OBR.broadcast.onMessage('nova-genesis/rolagem', (ev) => {
       const m = ev.data || {};
-      const t = `🎲 ${m.who || 'Alguém'} — ${m.title || 'Rolagem'}: ${m.text || ''}`;
+      const ico = m.title === 'Troca' ? '📦' : '🎲';
+      const t = m.title === 'Troca' ? `${ico} ${m.who || 'Alguém'} ${m.text || ''}` : `${ico} ${m.who || 'Alguém'} — ${m.title || 'Rolagem'}: ${m.text || ''}`;
       const v = /FALHA CRÍTICA|☠/.test(t) ? 'ERROR' : (/CRÍTICO|★/.test(t) ? 'SUCCESS' : 'DEFAULT');
       OBR.notification.show(t.slice(0, 240), v);
+      try {
+        const L = read(LOGK);
+        L.push({ t: Date.now(), who: m.who || 'Alguém', title: m.title || 'Rolagem', text: m.text || '' });
+        localStorage.setItem(LOGK, JSON.stringify(L.slice(-150)));
+      } catch (e) { }
+    });
+    OBR.broadcast.onMessage('nova-genesis/troca', (ev) => {
+      const g = ev.data || {};
+      if (!g.to || g.to !== myId) return;
+      try {
+        const L = read(GIFTK);
+        if (!L.some(x => x.gid === g.gid)) { L.push(g); localStorage.setItem(GIFTK, JSON.stringify(L)); }
+      } catch (e) { }
+      OBR.notification.show(`📦 ${g.from || 'Alguém'} ${g.back ? 'devolveu' : 'te deu'} ${g.desc || 'um item'}. Abra a ficha (mochila) para aceitar.`, 'INFO');
     });
   });
 </script>
