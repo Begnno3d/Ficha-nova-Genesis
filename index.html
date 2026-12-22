@@ -3028,6 +3028,9 @@
       if (ig && (ing[igk] || 0) < ig) lack.push(`${ig} Ingrediente(s)${igk !== 'comum' ? ' ' + igk : ''} (tem ${ing[igk] || 0})`);
       if (lack.length) { showToast('Recurso Insuficiente!', `<strong>${a.name}</strong> exige ${lack.join(', ')}.`); return; }
       const aCost = actionCost(md ? (md.acts || '') : (a0.costTxt + ' ' + (c.acts || '') + ' ' + (/(Com|com) 1 Ação|2 Ações|sua Reação|como Reação/.exec(a0.desc) || [''])[0]));
+      const ngTxt = [a0.costTxt, md ? md.acts : '', md ? md.note : a0.desc].join(' ');
+      const ngStrike = !!(window.__ngHasTarget && window.__ngHasTarget()) && /(Ação|Ações) de Ataque/.test((md ? md.acts : a0.costTxt) || '');
+      if (ngStrike && !window.__ngGate()) return;
       if (!spendActions(aCost, a.name)) return;
       char.currST -= st; char.currMP -= mp; char.currHP -= hp;
       if (fl) char.flasks = flasks - fl;
@@ -3038,13 +3041,14 @@
         char.activeEffects.push({ name: a.name, turns: a.dur });
       }
       const spent = [st ? '-' + st + ' ST' : '', mp ? '-' + mp + ' MP' : '', hp ? '-' + hp + ' HP' : '', fl ? '-' + fl + ' Frasco' : '', ig ? '-' + ig + ' Ingrediente' : ''].filter(Boolean).join(' / ') || 'sem custo';
-      let rollTxt = '', rollVtt = '';
+      let rollTxt = '', rollVtt = '', ngDmg = 0, ngHit = null;
       const r = md ? (md.roll ? md : null) : a0.roll;
       if (r) {
         const hits = (md && md.hits) || 1, vals = [];
         let last;
         for (let h = 0; h < hits; h++) { last = rollWithMod(r.roll, r.addMod); vals.push(last.v); }
         const total = vals.reduce((x, y) => x + y, 0);
+        if (!['heal', 'mp', 'st'].includes(r.effect)) ngDmg = total;
         const lbl = r.effect === 'heal' ? 'Cura' : r.effect === 'mp' ? 'MP recuperado' : r.effect === 'st' ? 'ST recuperada' : 'Dano';
         rollTxt = `<br>${lbl}: <strong class="text-lg">${vals.join(' + ')}</strong>${hits > 1 ? ` = <strong>${total}</strong>` : ''} <span class="text-xs text-[#a69e8e]">(${last.txt}${hits > 1 ? ' ×' + hits : ''})</span>`;
         rollVtt = ` | /r ${r.roll}${last.mod ? '+' + last.mod : ''} [${a.name}]`;
@@ -3055,9 +3059,19 @@
       if (cdm && !(md && md.dc)) { const st2 = getDerived().stats; const ks = [cdm[1], cdm[2]].filter(Boolean).map(w => MOD_WORDS[w.toLowerCase()]).filter(Boolean); if (ks.length) { const mv = Math.max(...ks.map(k => st2[k].mod)); rollTxt += `<br>CD do teste: <strong>${10 + mv}</strong> (10 + Mod. ${cdm[2] ? cdm[1] + '/' + cdm[2] : cdm[1]})`; } }
       if (md && md.dc) { const dc = 10 + getDerived().stats[md.dc].mod; rollTxt = `<br>CD do teste: <strong>${dc}</strong> (10 + Mod. ${md.dc})` + rollTxt; }
       if (md) rollTxt = `<br><span class="text-[#a69e8e]">${md.note}</span>` + rollTxt;
+      if (ngStrike) {
+        const extra = md && md.roll ? md.roll : ((ngTxt.match(/\+\s*(\d+d\d+)/) || [])[1] || '');
+        ngHit = ngWeaponStrike(extra, parseInt((ngTxt.match(/\+(\d+) no acerto/) || [])[1]) || 0);
+        rollTxt = `<br>Acerto: <strong class="text-lg gold-text">${ngHit.total}</strong> <span class="text-xs">(d20: ${ngHit.d20})</span><br>Dano: <strong class="text-lg">${ngHit.dmg}</strong> <span class="text-xs text-[#a69e8e]">(${ngHit.txt})</span>`;
+        rollVtt = '';
+      }
       showToast(`Usou: ${a.name}`, `Custo: <strong>${spent}</strong>${rollTxt} (Restante: ${char.currST} ST • ${char.currMP} MP)${c.acts ? '<br>Ação: ' + c.acts : ''}${a.dur ? '<br>Duração: ' + a.dur + ' turnos (contando em Efeitos ativos)' : ''}${uses ? `<br>Usos restantes: ${Math.max(0, usesLeft(uk, uses))}/${uses[0]} (${USE_LABEL[uses[1]]})` : ''}<br><span class="text-[11px]">${a.desc}</span>`,
         `/me usa ${a.name} (${spent})${rollVtt}`);
       recalcAll();
+      if (ngHit) window.__ngResolve(ngHit.total, ngHit.d20, ngHit.dmg, a.name);
+      else if (ngDmg && window.__ngHasTarget && window.__ngHasTarget()) {
+        if (/Ao acertar/.test((md ? md.acts : a0.costTxt) || '')) window.__ngExtra(ngDmg, a.name); else window.__ngOffer(ngDmg, a.name);
+      }
     }
     // === Economia de 3 Ações (sem Ação Bônus) + 1 Reação, contadas só durante o combate ===
     function combatState() { char.combat = char.combat || { on: false, act: 3, max: 3, reac: 1, atk: 0 }; return char.combat; }
@@ -6883,6 +6897,23 @@
       if (window.__ngResolve) window.__ngResolve(atkTotal, d20, dmgRoll, item.name);
     }
 
+    function ngWeaponStrike(extra, hitBonus) {
+      const d = getDerived();
+      const w = ['mainHand', 'offHand'].map(sl => char.inventory.find(i => i.equipped && i.slot === sl && (i.dmg || '').trim())).find(Boolean);
+      const nat = !w && naturalAttacks()[0];
+      const attr = w ? (w.atkAttr || 'FOR') : 'FOR';
+      const dice = w ? w.dmg : nat ? nat.dice : '1d4';
+      const mod = d.stats[attr].mod;
+      const atkN = combatState().on ? combatState().atk : 0, pen = atkN >= 3 ? 3 : atkN === 2 ? 2 : 0;
+      const R = d20Roll('atk', attr), crit = R.d20 === 20;
+      const total = R.d20 + mod + (w ? (parseInt(w.atkB) || 0) - (w.cracked ? 1 : 0) : 0) + hitBonus - pen - R.pen;
+      const parts = [dice].concat(extra ? [extra] : [], w ? weaponRuneExtras(w).dice.map(x => x.d) : []);
+      const inRage = (char.activeEffects || []).some(e => /^Fúria Primordial/.test(e.name));
+      const flat = mod + (w ? parseInt(w.dmgB) || 0 : 0) + (isClass('Forjador') ? 1 : 0) + (isClass('Bárbaro') && inRage ? 2 : 0);
+      const dmg = parts.reduce((a, x) => a + rollDamageString(x) + (crit ? rollDamageString(x) : 0), 0) + flat;
+      return { total, d20: R.d20, dmg, txt: (w ? w.name : nat ? nat.name : 'Desarmado') + ': ' + parts.join(' + ') + (flat ? ' + ' + flat : '') + (crit ? ' • CRÍTICO' : '') };
+    }
+
     function rollDamageString(str) {
       let total = 0;
       const matches = str.match(/(\d+)d(\d+)/g);
@@ -7114,7 +7145,7 @@
           const MONSTERS = [{"name":"Rato-de-Esgoto Blindado","lvl":1,"hp":18,"def":8,"dodge":6,"atks":[{"n":"Mordida Infecciosa","b":5,"d":"1d6+2"}]},{"name":"Lobo-das-Cinzas Alfa","lvl":2,"hp":28,"def":9,"dodge":7,"atks":[{"n":"Mordida Dilacerante","b":5,"d":"1d8+3"}]},{"name":"Aranha-Tecelã das Copas","lvl":2,"hp":24,"def":8,"dodge":7,"atks":[{"n":"Quelíceras Venenosas","b":6,"d":"1d6+4+1d6"}]},{"name":"Javali-de-Presas-de-Ferro","lvl":3,"hp":38,"def":11,"dodge":5,"atks":[{"n":"Golpe de Presas","b":6,"d":"1d8+4"}]},{"name":"Falcão-Serrilhado Gigante","lvl":3,"hp":30,"def":8,"dodge":8,"atks":[{"n":"Garras Afiadas","b":7,"d":"1d8+5"}]},{"name":"Escorpião-de-Brasa Gigante","lvl":4,"hp":42,"def":13,"dodge":6,"atks":[{"n":"Pinças Esmagadoras","b":6,"d":"1d8+4"},{"n":"Ferrão Peçonhento","b":6,"d":"1d6+4+2d6"}]},{"name":"Crocodilo-Blindado do Pântano","lvl":4,"hp":46,"def":12,"dodge":5,"atks":[{"n":"Mandíbula de Ferro","b":7,"d":"1d10+5"},{"n":"Chicotada Caudal","b":7,"d":"1d8+5"}]},{"name":"Urso-Coruja Territorial","lvl":5,"hp":56,"def":12,"dodge":6,"atks":[{"n":"Garras Esmagadoras","b":8,"d":"2d6+6"},{"n":"Bicada Perfurante","b":8,"d":"1d10+6"}]},{"name":"Louva-a-Deus Ceifador","lvl":6,"hp":52,"def":10,"dodge":9,"atks":[{"n":"Foices Serrilhadas","b":8,"d":"1d10+6"},{"n":"Decapitação Relâmpago","b":8,"d":"3d6+6+1d8"}]},{"name":"Serpente-Constritora de Rocha","lvl":6,"hp":64,"def":12,"dodge":6,"atks":[{"n":"Bote de Mordida","b":8,"d":"1d8+6"}]},{"name":"Grifo-das-Escarpas Comum","lvl":7,"hp":66,"def":11,"dodge":8,"atks":[{"n":"Bicada Dilacerante","b":8,"d":"1d10+6"},{"n":"Garras Leoninas","b":8,"d":"2d6+6"}]},{"name":"Manticoreta-Espinho (Fera Ácida)","lvl":8,"hp":78,"def":13,"dodge":7,"atks":[{"n":"Mordida Corrosiva","b":8,"d":"1d10+6+1d6"},{"n":"Disparo Caudal de Espinhos Ósseos","b":6,"d":"1d8+4"}]},{"name":"Rinoceronte-Couraçado de Pedra","lvl":8,"hp":88,"def":16,"dodge":5,"atks":[{"n":"Chifrada Brutal","b":9,"d":"2d8+7"}]},{"name":"Verme-Perfurador de Galeria","lvl":9,"hp":94,"def":14,"dodge":6,"atks":[{"n":"Mandíbulas Trituradoras","b":9,"d":"2d8+7"}]},{"name":"Tirano-das-Selvas (Lagarto Alfa)","lvl":10,"hp":112,"def":15,"dodge":7,"atks":[{"n":"Mordida Esmaga-Ossos","b":10,"d":"2d10+8"},{"n":"Varredura Caudal","b":10,"d":"2d6+8"}]},{"name":"Fogo-Fátuo Pântano-Etéreo","lvl":1,"hp":14,"def":6,"dodge":9,"atks":[{"n":"Centelha Etérea","b":5,"d":"1d6+3"}]},{"name":"Raposa-de-Geada de Thalanor","lvl":2,"hp":22,"def":8,"dodge":7,"atks":[{"n":"Mordida Congelante","b":6,"d":"1d6+4+1d4"}]},{"name":"Sapo-Cristalino Ressonante","lvl":3,"hp":32,"def":10,"dodge":6,"atks":[{"n":"Língua Chicote","b":5,"d":"1d6+3"}]},{"name":"Corvo-Sombra Agoureiro","lvl":3,"hp":26,"def":8,"dodge":8,"atks":[{"n":"Bico Umbral","b":7,"d":"1d6+5+1d4"}]},{"name":"Gárgula-de-Basalto Desperta","lvl":4,"hp":44,"def":14,"dodge":6,"atks":[{"n":"Garras de Pedra","b":6,"d":"1d8+4"}]},{"name":"Salamandra-de-Cinzas","lvl":5,"hp":48,"def":11,"dodge":7,"atks":[{"n":"Cauda Incandescente","b":6,"d":"1d8+4+1d6"}]},{"name":"Basilisco de Escama-Cinza","lvl":6,"hp":62,"def":14,"dodge":5,"atks":[{"n":"Mandíbula Trituradora","b":7,"d":"2d6+5+1d6"}]},{"name":"Dríade-Espinho Corrompida","lvl":6,"hp":54,"def":11,"dodge":7,"atks":[{"n":"Chicote de Espinhos","b":7,"d":"1d8+4+1d6"}]},{"name":"Mantícora do Crepúsculo","lvl":7,"hp":68,"def":11,"dodge":7,"atks":[{"n":"Garras e Presas Reais","b":7,"d":"2d6+5"},{"n":"Saraivada de Espinhos Venenosos","b":6,"d":"1d6+4+1d6"}]},{"name":"Kelpie-das-Águas Turvas","lvl":7,"hp":64,"def":11,"dodge":8,"atks":[{"n":"Cascos e Presas Aquáticas","b":7,"d":"1d10+5"}]},{"name":"Fênix-Cinzenta do Rasgo (Filhote / Menor)","lvl":8,"hp":58,"def":10,"dodge":9,"atks":[{"n":"Garras Flamejantes","b":8,"d":"1d8+6+1d8"},{"n":"Lanças de Fogo Etéreo","b":7,"d":"2d6+5"}]},{"name":"Lobo-Tempestade de Raios","lvl":8,"hp":66,"def":11,"dodge":9,"atks":[{"n":"Mordida Voltaica","b":8,"d":"1d8+6+1d8"}]},{"name":"Espectro-Espelho do Rasgo","lvl":9,"hp":68,"def":11,"dodge":9,"atks":[{"n":"Lâminas de Vidro Astral","b":8,"d":"2d6+6"}]},{"name":"Quimera-Menor de Três Cabeças","lvl":9,"hp":86,"def":14,"dodge":7,"atks":[{"n":"Mordida de Leão","b":8,"d":"1d10+7"},{"n":"Chifrada de Bode","b":8,"d":"1d8+7"},{"n":"Mordida Dracônica","b":8,"d":"1d8+7+1d6"}]},{"name":"Hidra-de-Mana Jovem (Chefe de Patamar I)","lvl":10,"hp":105,"def":15,"dodge":7,"atks":[{"n":"Frenesi de Mordidas","b":8,"d":"1d8+5+1d4"}]}];
           let role = 'PLAYER'; try { role = await OBR.player.getRole(); } catch (e) { }
           const isGM = role === 'GM';
-          let target = null, result = '', tokens = [], cbOpen = false, gmOpen = false, gmSel = '';
+          let lastHit = null, offer = null, target = null, result = '', tokens = [], cbOpen = false, gmOpen = false, gmSel = '';
           const send = m => OBR.broadcast.sendMessage(CB, m, { destination: 'ALL' }).catch(() => { });
           const el = (css, html, tag) => { const e = document.createElement(tag || 'div'); if (tag === 'button') e.type = 'button'; e.style.cssText = css; if (html) e.innerHTML = html; return e; };
           const BS = 'font:600 11px sans-serif;border-radius:6px;padding:5px 9px;cursor:pointer;border:1px solid #5a4a24;background:#2a2118;color:#f3dfa0';
@@ -7147,7 +7178,7 @@
           };
           const pick = (id, attackerName) => {
             const t = tokens.find(x => x.id === id);
-            target = t ? { id, name: t.name, attackerName } : null; result = '';
+            target = t ? { id, name: t.name, attackerName } : null; result = ''; offer = null; lastHit = null;
             if (target) ask(); else drawCB();
           };
           window.__ngGate = () => {
@@ -7160,6 +7191,7 @@
             if (!target || !target.choice) return;
             const hit = d20 === 20 || (d20 !== 1 && total >= target.value);
             const label = target.choice === 'def' ? 'Defesa' : 'Esquiva';
+            lastHit = hit ? { id: target.id, to: target.to, name: target.name } : null;
             if (hit) send({ type: 'dmg', to: target.to, rid: target.rid, item: target.id, amount: Math.max(0, dmg), from: target.attackerName || who(), npc: (tokens.find(x => x.id === target.id) || {}).kind === 'npc' });
             result = hit ? `✅ ACERTOU ${target.name}: ${dmg} de dano` : `❌ ERROU ${target.name} (${label})`;
             const msg = { who: target.attackerName || who(), title: 'Combate', text: `${weapon} contra ${target.name} (${label}): ${hit ? 'ACERTOU, ' + dmg + ' de dano' : 'ERROU'}` };
@@ -7167,6 +7199,19 @@
             target.choice = null; target.used = true;
             cbOpen = true; drawCB();
           };
+
+          const hurt = (t, amount, label) => {
+            const tk = tokens.find(x => x.id === t.id); if (!tk) return;
+            const to = t.to || (tk.kind === 'npc' ? 'GM' : tk.playerId);
+            send({ type: 'dmg', to, rid: 'm' + Date.now() + Math.random().toString(36).slice(2, 6), item: t.id, amount, from: who(), npc: tk.kind === 'npc' });
+            result = `💥 ${tk.name}: ${amount} de dano (${label})`;
+            OBR.broadcast.sendMessage(CH, { who: who(), title: 'Combate', text: `${label}: ${amount} de dano em ${tk.name}` }, { destination: 'ALL' }).catch(() => { });
+          };
+          window.__ngHasTarget = () => !!target;
+          // Habilidade que soma dano a um ataque que já acertou (ex.: Golpe Sagrado)
+          window.__ngExtra = (amount, label) => { if (lastHit) { hurt(lastHit, amount, label); cbOpen = true; drawCB(); } else window.__ngOffer(amount, label); };
+          // Habilidade de dano sem rolagem de acerto (área, teste de resistência): o jogador confirma
+          window.__ngOffer = (amount, label) => { if (!target) return; offer = { amount, label }; cbOpen = true; drawCB(); };
 
           const drawCB = () => {
             cbBtn.textContent = target ? `🎯 ${target.name.slice(0, 14)}` : '🎯 Alvo';
@@ -7182,14 +7227,18 @@
               ? `<div style="margin-top:6px;font-size:13px">Alvo: <b>${esc(target.name)}</b></div>
                  <div style="margin:6px 0">${status}</div>${result ? `<div style="margin:6px 0;font-weight:700">${esc(result)}</div>` : ''}
                  ${step(target.choice ? 'Agora toque em <b>Atacar</b> na sua arma ou conjure a magia.' : 'O alvo precisa escolher antes de você atacar.')}
+                 ${offer ? `<button id="cbOffer" style="${big};color:#86efac">💥 Aplicar ${offer.amount} de dano (${esc(offer.label)})</button>` : ''}
+                 <div style="display:flex;gap:5px;margin-top:5px"><input id="cbNum" type="number" min="0" placeholder="Dano manual" style="${IS};margin:0"><button id="cbApply" style="${BS}">Aplicar</button></div>
                  <button id="cbAsk" style="${big}">🔁 Pedir defesa de novo</button>
                  <button id="cbDel" style="${big};color:#fda4af;border-color:#7f1d1d">✖ Tirar alvo</button>`
               : `${step('Toque em quem você quer atacar (não precisa selecionar no mapa):')}
                  ${others.map(t => `<button data-tg="${esc(t.id)}" style="${big}">${t.kind === 'npc' ? '👹' : '🧝'} ${esc(t.name)}</button>`).join('') || '<div style="margin-top:6px">Ninguém na lista ainda. O mestre coloca as criaturas e cada jogador vincula o próprio token.</div>'}`)
               + `<div style="border-top:1px solid #3a2f1d;margin-top:8px;padding-top:4px">${step('Só na primeira vez: selecione o SEU token no mapa e toque abaixo.')}<button id="cbLink" style="${BS};margin-top:5px">🔗 O token selecionado é o meu</button></div>`;
+            const of = cbBox.querySelector('#cbOffer'); if (of) of.onclick = () => { hurt(target, offer.amount, offer.label); offer = null; drawCB(); };
+            const ap = cbBox.querySelector('#cbApply'); if (ap) ap.onclick = () => { const v = parseInt(cbBox.querySelector('#cbNum').value); if (v > 0) { hurt(target, v, 'dano manual'); drawCB(); } };
             cbBox.querySelectorAll('[data-tg]').forEach(b => b.onclick = () => pick(b.dataset.tg));
             const a = cbBox.querySelector('#cbAsk'); if (a) a.onclick = () => { target.used = false; result = ''; ask(); };
-            const x = cbBox.querySelector('#cbDel'); if (x) x.onclick = () => { target = null; result = ''; drawCB(); drawGM(); };
+            const x = cbBox.querySelector('#cbDel'); if (x) x.onclick = () => { target = null; result = ''; offer = null; lastHit = null; drawCB(); drawGM(); };
             cbBox.querySelector('#cbLink').onclick = async () => {
               const sel = await OBR.player.getSelection();
               if (!sel || sel.length !== 1) { OBR.notification.show('Selecione só o seu token no mapa e toque de novo.', 'WARNING'); return; }
@@ -7227,6 +7276,9 @@
                 <input id="nN" placeholder="Nome" style="${IS}"><input id="nH" type="number" placeholder="HP" style="${IS}"><input id="nD" type="number" placeholder="Defesa" style="${IS}"><input id="nE" type="number" placeholder="Esquiva" style="${IS}">
                 <input id="nA" placeholder="Nome do ataque" style="${IS}"><input id="nB" type="number" placeholder="Bônus de acerto (ex: 5)" style="${IS}"><input id="nX" placeholder="Dano (ex: 1d8+3)" style="${IS}">
                 <button id="nPut" style="${BS}">📌 Colocar NPC no token</button></details>
+              <div style="border-top:1px solid #3a2f1d;margin-top:8px;padding-top:6px"><b>Jogadores na lista</b>
+              ${tokens.filter(t => t.kind === 'pc').map(t => `<div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px"><span>🧝 ${esc(t.name)}</span><button data-unlink="${esc(t.id)}" style="${BS};color:#fda4af;border-color:#7f1d1d">✖ Tirar</button></div>`).join('') || '<div style="color:#a69e8e">Nenhum.</div>'}
+              <button id="gmClear" style="${BS};margin-top:6px;color:#fda4af;border-color:#7f1d1d">🧹 Limpar toda a lista</button></div>
               <div style="border-top:1px solid #3a2f1d;margin-top:8px;padding-top:6px"><b>Criaturas na cena</b>
               <select id="gmSel" style="${IS}"><option value="">— escolha —</option>${npcs.map(t => `<option value="${esc(t.id)}" ${t.id === gmSel ? 'selected' : ''}>${esc(t.name)} — HP ${t.hp}/${t.maxHp}</option>`).join('')}</select></div>
               ${n ? `<div>HP <b>${n.hp}/${n.maxHp}</b> • Defesa ${n.def} • Esquiva ${n.dodge}</div>
@@ -7243,6 +7295,16 @@
             };
             $('#gmSel').onchange = e => { gmSel = e.target.value; drawGM(); };
             gmBox.querySelectorAll('[data-hp]').forEach(b => b.onclick = () => setNpc(n.id, x => { x.hp = Math.max(0, Math.min(x.maxHp, x.hp + +b.dataset.hp)); }));
+            const unlink = async ids => {
+              if (!ids.length) return;
+              await OBR.scene.items.updateItems(ids, L => L.forEach(i => { delete i.metadata[LINK]; }));
+              if (target && ids.includes(target.id)) target = null;
+              if (ids.includes(gmSel)) gmSel = '';
+              await refresh();
+            };
+            gmBox.querySelectorAll('[data-unlink]').forEach(b => b.onclick = () => unlink([b.dataset.unlink]));
+            const cl = $('#gmClear'); let armed = false;
+            cl.onclick = () => { if (!armed) { armed = true; cl.textContent = 'Toque de novo para confirmar'; return; } unlink(tokens.map(t => t.id)); };
             const del = $('#gmDel'); if (del) del.onclick = async () => {
               await OBR.scene.items.updateItems([n.id], L => L.forEach(i => { delete i.metadata[LINK]; }));
               if (target && target.id === n.id) target = null;
@@ -7284,7 +7346,14 @@
               publish();
             } catch (e) { }
           };
-          publish(); applyDmg(); setInterval(publish, 2000);
+          // Se o personagem mudar de nome (ficha resetada ou outro personagem), o token vinculado acompanha
+          const syncName = async () => {
+            const name = (window.__charName && window.__charName()) || '';
+            if (!name) return;
+            const old = tokens.filter(t => t.kind === 'pc' && t.playerId === myId && t.name !== name).map(t => t.id);
+            if (old.length) try { await OBR.scene.items.updateItems(old, L => L.forEach(i => { i.metadata[LINK] = Object.assign({}, i.metadata[LINK], { name }); })); await refresh(); } catch (e) { }
+          };
+          publish(); applyDmg(); setInterval(publish, 2000); setInterval(syncName, 5000);
           window.addEventListener('storage', ev => { if (ev.key === DMGK) applyDmg(); });
           await readTokens();
         });
