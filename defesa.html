@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Defesa ou Esquiva</title>
+<style>
+body{margin:0;padding:14px;background:#13111a;color:#e8e0cc;font:14px sans-serif;text-align:center}
+button{display:block;width:100%;margin:8px 0;padding:12px;font:700 15px sans-serif;border-radius:8px;cursor:pointer;border:1px solid #8a6d1b;background:#2a2118;color:#f3dfa0}
+input{width:90px;background:#0c0a11;color:#e8e0cc;border:1px solid #5a4a24;border-radius:5px;padding:4px;text-align:center}
+</style></head><body>
+<div id="t"></div>
+<button id="def"></button><button id="dod"></button>
+<script type="module">
+  import OBR from 'https://cdn.jsdelivr.net/npm/@owlbear-rodeo/sdk@3/+esm';
+  const q = new URLSearchParams(location.search), $ = i => document.getElementById(i);
+  OBR.onReady(async () => {
+    let v = null;
+    if (q.get('npc')) { const L = await OBR.scene.items.getItems([q.get('item')]); v = L[0] && L[0].metadata['nova-genesis/link']; }
+    else { try { v = JSON.parse(localStorage.getItem('ng_obr_me')); } catch (e) { } }
+    $('t').textContent = `⚔️ ${q.get('attacker')} vai atacar ${q.get('name')}!`;
+    if (!v) { const p = document.createElement('p'); p.innerHTML = 'Não achei sua ficha. Digite os valores:<br>Defesa <input id="iD" type="number"> Esquiva <input id="iE" type="number">'; $('t').after(p); }
+    const val = c => v ? (c === 'def' ? v.def : v.dodge) : parseInt($(c === 'def' ? 'iD' : 'iE').value);
+    $('def').textContent = `🛡️ Defesa${v ? ' (' + v.def + ')' : ''}`;
+    $('dod').textContent = `💨 Esquiva${v ? ' (' + v.dodge + ')' : ''}`;
+    const go = async c => {
+      const value = val(c); if (!Number.isFinite(value)) return;
+      await OBR.broadcast.sendMessage('nova-genesis/combate', { type: 'defres', to: q.get('from'), rid: q.get('rid'), choice: c, value }, { destination: 'ALL' });
+      OBR.modal.close('ng-def-' + q.get('rid'));
+    };
+    $('def').onclick = () => go('def'); $('dod').onclick = () => go('dodge');
+  });
+</script>
+</body></html>

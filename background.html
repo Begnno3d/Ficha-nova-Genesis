@@ -19,6 +19,29 @@
         localStorage.setItem(LOGK, JSON.stringify(L.slice(-150)));
       } catch (e) { }
     });
+    OBR.broadcast.onMessage('nova-genesis/combate', async (ev) => {
+      const m = ev.data || {};
+      let role = 'PLAYER'; try { role = await OBR.player.getRole(); } catch (e) { }
+      if (!(m.to === myId || (m.to === 'GM' && role === 'GM'))) return;
+      if (m.type === 'defreq') {
+        const q = new URLSearchParams({ rid: m.rid, from: m.from, item: m.item, npc: m.npc ? '1' : '', attacker: m.attacker, name: m.name });
+        OBR.modal.open({ id: 'ng-def-' + m.rid, url: '/Ficha-nova-Genesis/defesa.html?' + q.toString(), width: 320, height: 300 });
+      }
+      if (m.type === 'dmg') {
+        if (m.npc) {
+          let name = 'Criatura', hp = 0;
+          await OBR.scene.items.updateItems([m.item], L => L.forEach(i => {
+            const n = Object.assign({}, i.metadata['nova-genesis/link']);
+            n.hp = Math.max(0, n.hp - m.amount); i.metadata['nova-genesis/link'] = n; name = n.name; hp = n.hp;
+          }));
+          OBR.notification.show(`💥 ${name} levou ${m.amount} de dano (HP ${hp})${hp === 0 ? ' e caiu!' : ''}`, hp === 0 ? 'SUCCESS' : 'INFO');
+        } else {
+          const L = read('ng_obr_dmg');
+          if (!L.some(x => x.rid === m.rid)) { L.push({ rid: m.rid, amount: m.amount }); localStorage.setItem('ng_obr_dmg', JSON.stringify(L)); }
+          OBR.notification.show(`💥 ${m.from} te causou ${m.amount} de dano!`, 'ERROR');
+        }
+      }
+    });
     OBR.broadcast.onMessage('nova-genesis/troca', (ev) => {
       const g = ev.data || {};
       if (!g.to || g.to !== myId) return;

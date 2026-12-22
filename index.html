@@ -3818,9 +3818,16 @@
     let char = loadCharacter();
     window.__charName = () => (char && char.name) || '';
 
+    // Dentro do Owlbear a ficha salva em outro espaço, para não brigar com a ficha solta
+    function charKey() { return new URLSearchParams(location.search).has('obrref') ? 'nova_genesis_char_v1_obr' : 'nova_genesis_char_v1'; }
+
+    // Ganchos do combate com alvo (só existem dentro do Owlbear)
+    window.__ngStats = () => { const d = getDerived(); return { name: char.name || '', def: d.defense, dodge: d.dodge, hp: parseInt(char.currHP) || 0, max: d.maxHP }; };
+    window.__ngTakeDamage = n => { adjustResource('currHP', -n); saveCharacter(); };
+
     function loadCharacter() {
       try {
-        const saved = localStorage.getItem('nova_genesis_char_v1');
+        const saved = localStorage.getItem(charKey()) || (charKey() !== 'nova_genesis_char_v1' ? localStorage.getItem('nova_genesis_char_v1') : null);
         if (saved) {
           return Object.assign(getDefaultCharacter(), JSON.parse(saved));
         }
@@ -3832,7 +3839,7 @@
 
     function saveCharacter() {
       try {
-        localStorage.setItem('nova_genesis_char_v1', JSON.stringify(char));
+        localStorage.setItem(charKey(), JSON.stringify(char));
       } catch (e) {
         console.warn('Falha ao salvar localStorage:', e);
       }
@@ -5333,6 +5340,7 @@
     }
     function rollNaturalAttack(key) {
       const a = naturalAttacks().find(x => x.key === key); if (!a) return;
+      if (window.__ngGate && !window.__ngGate()) return;
       if (!spendActions({ act: 1, atk: 1, reac: 0 }, a.name)) return;
       const nN = combatState().on ? combatState().atk : 0, second = nN >= 3 ? 3 : nN === 2 ? 2 : 0;
       const d = getDerived();
@@ -5344,6 +5352,7 @@
       const d20 = R.d20, crit = d20 === 20, atk = d20 + mod - second - R.pen, dmg = rollDamageString(a.dice) + (crit ? rollDamageString(a.dice) : 0) + dmgB;
       const sg = v => v >= 0 ? '+' + v : '' + v;
       showToast(`Ataque: ${a.name}`, `Acerto: <strong class="text-lg gold-text">${atk}</strong> <span class="text-xs text-[#a69e8e]">(d20: ${d20} ${sg(mod)} ${attr})</span> ${crit ? '<strong class="text-emerald-400">★ CRÍTICO! Dados dobrados</strong>' : ''}${R.txt}${second ? `<br><span class="text-amber-300 text-xs">${nN}º ataque do turno: −${second} no acerto.</span>` : ''}<br>Dano: <strong class="text-rose-300">${dmg}</strong> <span class="text-xs text-[#a69e8e]">(${crit ? '2×' : ''}${a.dice}${sg(dmgB)})</span>`, `/r ${R.vtt}${sg(mod)} [Acerto ${a.name}] | /r ${a.dice}${sg(dmgB)} [Dano]`);
+      if (window.__ngResolve) window.__ngResolve(atk, d20, dmg, a.name);
     }
     function useTideFury() {
       char.raceUsed = char.raceUsed || {};
@@ -6266,6 +6275,8 @@
         return;
       }
 
+      const spHits = /\d+d\d+/.test(sp.dmg || '') && !/cura|restaura|recupera/i.test(sp.dmg || '') && !/^Sopro da Vida/.test(sp.lineage || '');
+      if (spHits && window.__ngGate && !window.__ngGate()) return;
       const spAct = actionCost((String(sp.desc || '').match(/^[^.|—]*?(\d+\s*A[çc](?:ão|ões)[^|.—]*|Rea[çc][ãa]o)/) || ['', '1 Ação'])[1]);
       if (!spendActions(spAct.act || spAct.reac ? spAct : { act: 1, atk: 0, reac: 0 }, sp.name)) return;
       if (useST) char.currST -= mpCost; else char.currMP -= mpCost;
@@ -6279,7 +6290,7 @@
       const castMod = Math.max(d.stats.INT.mod, d.stats.ESP.mod) + d.eqB.atkB;
       const total = d20 + castMod - R.pen;
       // rola o efeito: Feiticeiro +2 no dano; Curandeiro +1d4 na cura; Andarilho Verde +2 HP temporário na cura; Sobrecarga = +1 dado
-      let effTxt = '', effVtt = '';
+      let effTxt = '', effVtt = '', spDmgVal = 0;
       const dm = String(sp.dmg || '').match(/(\d+)d(\d+)(?:\s*\+\s*(\d+)(?!d))?/);
       if (dm) {
         const head = String(sp.desc || '').split(/\.\s/).slice(0, 2).join(' ');
@@ -6289,6 +6300,7 @@
         let v = rollDamageString(nd + 'd' + dm[2]) + (parseInt(dm[3]) || 0) + cMod; const parts = [nd + 'd' + dm[2] + (dm[3] ? '+' + dm[3] : '') + (cMod ? '+' + cMod + ' Mod.' : '')];
         if (!isHeal && isClass('Feiticeiro')) { v += 2; parts.push('2 Fonte Interior'); }
         if (isHeal && isClass('Curandeiro')) { const x = rollDamageString('1d4'); v += x; parts.push('1d4 Mãos da Vida (' + x + ')'); }
+        if (!isHeal) spDmgVal = v;
         effTxt = `<br>${isHeal ? 'Cura' : 'Dano'} rolado: <strong class="text-lg ${isHeal ? 'text-emerald-300' : 'text-rose-300'}">${v}</strong> <span class="text-xs text-[#a69e8e]">(${parts.join(' + ')})</span>` + (isHeal && isClass('Andarilho Verde') ? '<br><span class="text-xs text-emerald-300">Comunhão Silvestre: +2 HP temporário no alvo.</span>' : '') + (isHeal ? ` <button onclick="applySelf('hp', ${v})" class="ml-1 px-2 py-0.5 rounded bg-emerald-900 border border-emerald-500/40 text-emerald-100 text-[11px]">Aplicar em mim</button>` : '');
         effVtt = ` | /r ${nd}d${dm[2]}${dm[3] ? '+' + dm[3] : ''}${cMod ? '+' + cMod : ''}${!isHeal && isClass('Feiticeiro') ? '+2' : ''}${isHeal && isClass('Curandeiro') ? '+1d4' : ''} [${isHeal ? 'Cura' : 'Dano'}]`;
       }
@@ -6299,6 +6311,7 @@
         `/r ${R.vtt}+${castMod} [Magia: ${sp.name} | CD ${d.spellDC + (sp.lineage && sp.lineage.indexOf('Runologia') === 0 ? 0 : (parseInt(sp.circle) || 0))}]` + effVtt
       );
       recalcAll();
+      if (spHits && spDmgVal && window.__ngResolve) window.__ngResolve(total, d20, spDmgVal, sp.name);
     }
 
     function openSpellModal(editId = null) {
@@ -6844,6 +6857,7 @@
       const ranged = /Distância|Arco|Besta/i.test((item.cat || '') + ' ' + (item.name || ''));
       const inRage = (char.activeEffects || []).some(e => /^Fúria Primordial/.test(e.name));
       const passDmg = (isClass('Forjador') ? 1 : 0) + (isClass('Bárbaro') && inRage && !ranged ? 2 : 0);
+      if (window.__ngGate && !window.__ngGate()) return;
       if (!spendActions({ act: 1, atk: 1, reac: 0 }, item.name)) return;
       const atkN = combatState().on ? combatState().atk : 0, atkPen = atkN >= 3 ? 3 : atkN === 2 ? 2 : 0;
       const totalAtkBonus = attrMod + (parseInt(item.atkB) || 0) - (item.cracked ? 1 : 0) - atkPen;
@@ -6866,6 +6880,7 @@
         `Acerto: <strong class="text-lg gold-text">${atkTotal}</strong> <span class="text-xs text-[#a69e8e]">(d20: ${d20} ${atkSign})</span> ${crit ? '<strong class="text-emerald-400">★ CRÍTICO! Dados de dano dobrados</strong>' : d20 === 1 ? '<strong class="text-rose-400">☠ FALHA CRÍTICA</strong>' : ''}${R.txt}<br>Dano${crit ? ' (crítico)' : ''}: <strong class="text-rose-300">${dmgRoll}</strong> <span class="text-xs text-[#a69e8e]">(${crit ? '2×' : ''}${item.dmg}${dmgSign})</span>${runeTxt}`,
         `/r ${R.vtt}${atkSign} [Acerto ${item.name}] | /r ${crit ? '2*(' + item.dmg + ')' : item.dmg}${runeRolls.map(r => '+' + r.x.d).join('')}${dmgSign} [Dano]`
       );
+      if (window.__ngResolve) window.__ngResolve(atkTotal, d20, dmgRoll, item.name);
     }
 
     function rollDamageString(str) {
@@ -7093,6 +7108,172 @@
           document.body.appendChild(panel); document.body.appendChild(btn); render();
           window.addEventListener('storage', ev => { if (ev.key === LOGK) render(); });
           OBR.broadcast.onMessage(CH, () => setTimeout(render, 150));
+
+          // ===== Combate com alvo =====
+          const CB = 'nova-genesis/combate', LINK = 'nova-genesis/link', DMGK = 'ng_obr_dmg', MEK = 'ng_obr_me';
+          const MONSTERS = [{"name":"Rato-de-Esgoto Blindado","lvl":1,"hp":18,"def":8,"dodge":6,"atks":[{"n":"Mordida Infecciosa","b":5,"d":"1d6+2"}]},{"name":"Lobo-das-Cinzas Alfa","lvl":2,"hp":28,"def":9,"dodge":7,"atks":[{"n":"Mordida Dilacerante","b":5,"d":"1d8+3"}]},{"name":"Aranha-Tecelã das Copas","lvl":2,"hp":24,"def":8,"dodge":7,"atks":[{"n":"Quelíceras Venenosas","b":6,"d":"1d6+4+1d6"}]},{"name":"Javali-de-Presas-de-Ferro","lvl":3,"hp":38,"def":11,"dodge":5,"atks":[{"n":"Golpe de Presas","b":6,"d":"1d8+4"}]},{"name":"Falcão-Serrilhado Gigante","lvl":3,"hp":30,"def":8,"dodge":8,"atks":[{"n":"Garras Afiadas","b":7,"d":"1d8+5"}]},{"name":"Escorpião-de-Brasa Gigante","lvl":4,"hp":42,"def":13,"dodge":6,"atks":[{"n":"Pinças Esmagadoras","b":6,"d":"1d8+4"},{"n":"Ferrão Peçonhento","b":6,"d":"1d6+4+2d6"}]},{"name":"Crocodilo-Blindado do Pântano","lvl":4,"hp":46,"def":12,"dodge":5,"atks":[{"n":"Mandíbula de Ferro","b":7,"d":"1d10+5"},{"n":"Chicotada Caudal","b":7,"d":"1d8+5"}]},{"name":"Urso-Coruja Territorial","lvl":5,"hp":56,"def":12,"dodge":6,"atks":[{"n":"Garras Esmagadoras","b":8,"d":"2d6+6"},{"n":"Bicada Perfurante","b":8,"d":"1d10+6"}]},{"name":"Louva-a-Deus Ceifador","lvl":6,"hp":52,"def":10,"dodge":9,"atks":[{"n":"Foices Serrilhadas","b":8,"d":"1d10+6"},{"n":"Decapitação Relâmpago","b":8,"d":"3d6+6+1d8"}]},{"name":"Serpente-Constritora de Rocha","lvl":6,"hp":64,"def":12,"dodge":6,"atks":[{"n":"Bote de Mordida","b":8,"d":"1d8+6"}]},{"name":"Grifo-das-Escarpas Comum","lvl":7,"hp":66,"def":11,"dodge":8,"atks":[{"n":"Bicada Dilacerante","b":8,"d":"1d10+6"},{"n":"Garras Leoninas","b":8,"d":"2d6+6"}]},{"name":"Manticoreta-Espinho (Fera Ácida)","lvl":8,"hp":78,"def":13,"dodge":7,"atks":[{"n":"Mordida Corrosiva","b":8,"d":"1d10+6+1d6"},{"n":"Disparo Caudal de Espinhos Ósseos","b":6,"d":"1d8+4"}]},{"name":"Rinoceronte-Couraçado de Pedra","lvl":8,"hp":88,"def":16,"dodge":5,"atks":[{"n":"Chifrada Brutal","b":9,"d":"2d8+7"}]},{"name":"Verme-Perfurador de Galeria","lvl":9,"hp":94,"def":14,"dodge":6,"atks":[{"n":"Mandíbulas Trituradoras","b":9,"d":"2d8+7"}]},{"name":"Tirano-das-Selvas (Lagarto Alfa)","lvl":10,"hp":112,"def":15,"dodge":7,"atks":[{"n":"Mordida Esmaga-Ossos","b":10,"d":"2d10+8"},{"n":"Varredura Caudal","b":10,"d":"2d6+8"}]},{"name":"Fogo-Fátuo Pântano-Etéreo","lvl":1,"hp":14,"def":6,"dodge":9,"atks":[{"n":"Centelha Etérea","b":5,"d":"1d6+3"}]},{"name":"Raposa-de-Geada de Thalanor","lvl":2,"hp":22,"def":8,"dodge":7,"atks":[{"n":"Mordida Congelante","b":6,"d":"1d6+4+1d4"}]},{"name":"Sapo-Cristalino Ressonante","lvl":3,"hp":32,"def":10,"dodge":6,"atks":[{"n":"Língua Chicote","b":5,"d":"1d6+3"}]},{"name":"Corvo-Sombra Agoureiro","lvl":3,"hp":26,"def":8,"dodge":8,"atks":[{"n":"Bico Umbral","b":7,"d":"1d6+5+1d4"}]},{"name":"Gárgula-de-Basalto Desperta","lvl":4,"hp":44,"def":14,"dodge":6,"atks":[{"n":"Garras de Pedra","b":6,"d":"1d8+4"}]},{"name":"Salamandra-de-Cinzas","lvl":5,"hp":48,"def":11,"dodge":7,"atks":[{"n":"Cauda Incandescente","b":6,"d":"1d8+4+1d6"}]},{"name":"Basilisco de Escama-Cinza","lvl":6,"hp":62,"def":14,"dodge":5,"atks":[{"n":"Mandíbula Trituradora","b":7,"d":"2d6+5+1d6"}]},{"name":"Dríade-Espinho Corrompida","lvl":6,"hp":54,"def":11,"dodge":7,"atks":[{"n":"Chicote de Espinhos","b":7,"d":"1d8+4+1d6"}]},{"name":"Mantícora do Crepúsculo","lvl":7,"hp":68,"def":11,"dodge":7,"atks":[{"n":"Garras e Presas Reais","b":7,"d":"2d6+5"},{"n":"Saraivada de Espinhos Venenosos","b":6,"d":"1d6+4+1d6"}]},{"name":"Kelpie-das-Águas Turvas","lvl":7,"hp":64,"def":11,"dodge":8,"atks":[{"n":"Cascos e Presas Aquáticas","b":7,"d":"1d10+5"}]},{"name":"Fênix-Cinzenta do Rasgo (Filhote / Menor)","lvl":8,"hp":58,"def":10,"dodge":9,"atks":[{"n":"Garras Flamejantes","b":8,"d":"1d8+6+1d8"},{"n":"Lanças de Fogo Etéreo","b":7,"d":"2d6+5"}]},{"name":"Lobo-Tempestade de Raios","lvl":8,"hp":66,"def":11,"dodge":9,"atks":[{"n":"Mordida Voltaica","b":8,"d":"1d8+6+1d8"}]},{"name":"Espectro-Espelho do Rasgo","lvl":9,"hp":68,"def":11,"dodge":9,"atks":[{"n":"Lâminas de Vidro Astral","b":8,"d":"2d6+6"}]},{"name":"Quimera-Menor de Três Cabeças","lvl":9,"hp":86,"def":14,"dodge":7,"atks":[{"n":"Mordida de Leão","b":8,"d":"1d10+7"},{"n":"Chifrada de Bode","b":8,"d":"1d8+7"},{"n":"Mordida Dracônica","b":8,"d":"1d8+7+1d6"}]},{"name":"Hidra-de-Mana Jovem (Chefe de Patamar I)","lvl":10,"hp":105,"def":15,"dodge":7,"atks":[{"n":"Frenesi de Mordidas","b":8,"d":"1d8+5+1d4"}]}];
+          let role = 'PLAYER'; try { role = await OBR.player.getRole(); } catch (e) { }
+          const isGM = role === 'GM';
+          let target = null, result = '', tokens = [], cbOpen = false, gmOpen = false, gmSel = '';
+          const send = m => OBR.broadcast.sendMessage(CB, m, { destination: 'ALL' }).catch(() => { });
+          const el = (css, html, tag) => { const e = document.createElement(tag || 'div'); if (tag === 'button') e.type = 'button'; e.style.cssText = css; if (html) e.innerHTML = html; return e; };
+          const BS = 'font:600 11px sans-serif;border-radius:6px;padding:5px 9px;cursor:pointer;border:1px solid #5a4a24;background:#2a2118;color:#f3dfa0';
+          const IS = 'width:100%;box-sizing:border-box;background:#0c0a11;color:#e8e0cc;border:1px solid #3a2f1d;border-radius:5px;padding:5px;margin:3px 0;font:12px sans-serif';
+          const boxCss = 'position:fixed;right:8px;bottom:40px;z-index:62;width:min(340px,92vw);max-height:65vh;overflow:auto;background:#13111a;border:1px solid #5a4a24;border-radius:8px;box-shadow:0 8px 30px rgba(0,0,0,.6);display:none;font:12px sans-serif;color:#e8e0cc;padding:10px';
+          const cbBtn = el('position:fixed;right:8px;bottom:8px;z-index:63;' + BS, '🎯 Alvo', 'button');
+          const gmBtn = el('position:fixed;right:150px;bottom:8px;z-index:63;' + BS, '🎩 Mestre', 'button');
+          const cbBox = el(boxCss), gmBox = el(boxCss);
+          document.body.append(cbBox, cbBtn);
+          if (isGM) document.body.append(gmBox, gmBtn);
+
+          const readTokens = async () => {
+            try {
+              const L = await OBR.scene.items.getItems(i => !!i.metadata[LINK]);
+              tokens = L.filter(i => isGM || i.visible !== false).map(i => Object.assign({ id: i.id }, i.metadata[LINK]));
+            } catch (e) { tokens = []; }
+          };
+          const ask = () => {
+            if (!target) return;
+            target.rid = 'a' + Date.now() + Math.random().toString(36).slice(2, 6);
+            target.choice = null; target.value = null;
+            const t = tokens.find(x => x.id === target.id);
+            if (!t) { target = null; drawCB(); return; }
+            let to = t.kind === 'npc' ? 'GM' : t.playerId;
+            if (to !== 'GM' && to !== myId && !(window.__obrPlayers || []).some(p => p.id === to)) to = 'GM'; // dono fora da sala: o mestre responde
+            target.to = to;
+            const atk = (target.attackerName || who());
+            send({ type: 'defreq', to, from: myId, rid: target.rid, item: t.id, npc: t.kind === 'npc', attacker: atk, name: t.name });
+            drawCB();
+          };
+          const pick = (id, attackerName) => {
+            const t = tokens.find(x => x.id === id);
+            target = t ? { id, name: t.name, attackerName } : null; result = '';
+            if (target) ask(); else drawCB();
+          };
+          window.__ngGate = () => {
+            if (!target) return true;
+            if (target.choice) return true;
+            OBR.notification.show(`Aguarde ${target.name} escolher Defesa ou Esquiva (ou toque em 🎯 para pedir de novo).`, 'WARNING');
+            return false;
+          };
+          window.__ngResolve = (total, d20, dmg, weapon) => {
+            if (!target || !target.choice) return;
+            const hit = d20 === 20 || (d20 !== 1 && total >= target.value);
+            const label = target.choice === 'def' ? 'Defesa' : 'Esquiva';
+            if (hit) send({ type: 'dmg', to: target.to, rid: target.rid, item: target.id, amount: Math.max(0, dmg), from: target.attackerName || who(), npc: (tokens.find(x => x.id === target.id) || {}).kind === 'npc' });
+            result = hit ? `✅ ACERTOU ${target.name}: ${dmg} de dano` : `❌ ERROU ${target.name} (${label})`;
+            const msg = { who: target.attackerName || who(), title: 'Combate', text: `${weapon} contra ${target.name} (${label}): ${hit ? 'ACERTOU, ' + dmg + ' de dano' : 'ERROU'}` };
+            OBR.broadcast.sendMessage(CH, msg, { destination: 'ALL' }).catch(() => { });
+            target.choice = null; target.used = true;
+            cbOpen = true; drawCB();
+          };
+
+          const drawCB = () => {
+            cbBtn.textContent = target ? `🎯 ${target.name.slice(0, 14)}` : '🎯 Alvo';
+            cbBox.style.display = cbOpen ? 'block' : 'none';
+            if (!cbOpen) return;
+            const status = !target ? 'Sem alvo: os ataques rolam como antes.'
+              : target.choice ? `<b style="color:#86efac">${esc(target.name)} escolheu ${target.choice === 'def' ? 'Defesa' : 'Esquiva'}. Pode atacar!</b>`
+                : target.used ? 'Ataque resolvido. Para atacar de novo, peça a defesa.' : `⏳ Esperando ${esc(target.name)} escolher...`;
+            cbBox.innerHTML = `<b style="color:#f3dfa0">🎯 Alvo</b>
+              <select id="cbSel" style="${IS}"><option value="">— sem alvo —</option>${tokens.map(t => `<option value="${esc(t.id)}" ${target && target.id === t.id ? 'selected' : ''}>${esc(t.name)}${t.kind === 'npc' ? ' (criatura)' : ''}</option>`).join('')}</select>
+              <div style="margin:6px 0">${status}</div>${result ? `<div style="margin:6px 0;font-weight:700">${esc(result)}</div>` : ''}
+              ${target ? `<button id="cbAsk" style="${BS}">🔁 Pedir defesa de novo</button>` : ''}
+              <div style="border-top:1px solid #3a2f1d;margin-top:8px;padding-top:8px"><button id="cbLink" style="${BS}">🔗 O token selecionado é o meu</button></div>`;
+            cbBox.querySelector('#cbSel').onchange = e => pick(e.target.value);
+            const a = cbBox.querySelector('#cbAsk'); if (a) a.onclick = () => { target.used = false; result = ''; ask(); };
+            cbBox.querySelector('#cbLink').onclick = async () => {
+              const sel = await OBR.player.getSelection();
+              if (!sel || sel.length !== 1) { OBR.notification.show('Selecione só o seu token no mapa e toque de novo.', 'WARNING'); return; }
+              try {
+                const name = who();
+                await OBR.scene.items.updateItems(sel, L => L.forEach(i => { i.metadata[LINK] = { kind: 'pc', playerId: myId, name }; }));
+                OBR.notification.show(`Token vinculado a ${name}.`, 'SUCCESS');
+              } catch (e) { OBR.notification.show('Não consegui vincular. Peça ao mestre para te marcar como dono do token.', 'ERROR'); }
+            };
+          };
+
+          const setNpc = (id, fn) => OBR.scene.items.updateItems([id], L => L.forEach(i => { const n = Object.assign({}, i.metadata[LINK]); fn(n); i.metadata[LINK] = n; }));
+          const placeNpc = async npc => {
+            const sel = await OBR.player.getSelection();
+            if (!sel || !sel.length) { OBR.notification.show('Selecione o token da criatura no mapa primeiro.', 'WARNING'); return; }
+            const n = tokens.filter(t => t.kind === 'npc' && t.name.indexOf(npc.name) === 0).length;
+            let k = 0;
+            await OBR.scene.items.updateItems(sel, L => L.forEach(i => {
+              k++;
+              const num = n + k;
+              i.metadata[LINK] = { kind: 'npc', name: num > 1 ? `${npc.name} ${num}` : npc.name, hp: npc.hp, maxHp: npc.hp, def: npc.def, dodge: npc.dodge, atks: npc.atks };
+            }));
+          };
+          const drawGM = () => {
+            if (!isGM) return;
+            gmBox.style.display = gmOpen ? 'block' : 'none';
+            if (!gmOpen) return;
+            const npcs = tokens.filter(t => t.kind === 'npc');
+            const n = npcs.find(t => t.id === gmSel);
+            gmBox.innerHTML = `<b style="color:#f3dfa0">🎩 Ficha do Mestre</b>
+              <div style="margin-top:6px">1) Selecione o token no mapa &nbsp;2) escolha a criatura</div>
+              <select id="gmMon" style="${IS}">${MONSTERS.map((m, i) => `<option value="${i}">Nv ${m.lvl} — ${esc(m.name)} (HP ${m.hp})</option>`).join('')}</select>
+              <button id="gmPut" style="${BS}">📌 Colocar no token</button>
+              <details style="margin-top:6px"><summary style="cursor:pointer">Criar NPC próprio</summary>
+                <input id="nN" placeholder="Nome" style="${IS}"><input id="nH" type="number" placeholder="HP" style="${IS}"><input id="nD" type="number" placeholder="Defesa" style="${IS}"><input id="nE" type="number" placeholder="Esquiva" style="${IS}">
+                <input id="nA" placeholder="Nome do ataque" style="${IS}"><input id="nB" type="number" placeholder="Bônus de acerto (ex: 5)" style="${IS}"><input id="nX" placeholder="Dano (ex: 1d8+3)" style="${IS}">
+                <button id="nPut" style="${BS}">📌 Colocar NPC no token</button></details>
+              <div style="border-top:1px solid #3a2f1d;margin-top:8px;padding-top:6px"><b>Criaturas na cena</b>
+              <select id="gmSel" style="${IS}"><option value="">— escolha —</option>${npcs.map(t => `<option value="${esc(t.id)}" ${t.id === gmSel ? 'selected' : ''}>${esc(t.name)} — HP ${t.hp}/${t.maxHp}</option>`).join('')}</select></div>
+              ${n ? `<div>HP <b>${n.hp}/${n.maxHp}</b> • Defesa ${n.def} • Esquiva ${n.dodge}</div>
+                <div style="margin:5px 0">${[-5, -1, 1, 5].map(v => `<button data-hp="${v}" style="${BS};margin-right:4px">${v > 0 ? '+' : ''}${v}</button>`).join('')}</div>
+                <div>Atacar:</div><select id="gmTgt" style="${IS}"><option value="">— escolha o alvo —</option>${tokens.filter(t => t.id !== n.id).map(t => `<option value="${esc(t.id)}" ${target && target.id === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>
+                ${(n.atks || []).map((a, i) => `<button data-atk="${i}" style="${BS};display:block;width:100%;margin-top:4px;text-align:left">⚔️ ${esc(a.n)} (+${a.b}, ${esc(a.d)})</button>`).join('')}` : ''}`;
+            const $ = q => gmBox.querySelector(q);
+            $('#gmPut').onclick = () => placeNpc(MONSTERS[+$('#gmMon').value]);
+            $('#nPut').onclick = () => {
+              const name = $('#nN').value.trim(), hp = parseInt($('#nH').value);
+              if (!name || !hp) { OBR.notification.show('Preencha pelo menos nome e HP.', 'WARNING'); return; }
+              const atks = $('#nX').value.trim() ? [{ n: $('#nA').value.trim() || 'Ataque', b: parseInt($('#nB').value) || 0, d: $('#nX').value.trim() }] : [];
+              placeNpc({ name, hp, def: parseInt($('#nD').value) || 10, dodge: parseInt($('#nE').value) || 10, atks });
+            };
+            $('#gmSel').onchange = e => { gmSel = e.target.value; drawGM(); };
+            gmBox.querySelectorAll('[data-hp]').forEach(b => b.onclick = () => setNpc(n.id, x => { x.hp = Math.max(0, Math.min(x.maxHp, x.hp + +b.dataset.hp)); }));
+            const tg = $('#gmTgt'); if (tg) tg.onchange = e => pick(e.target.value, n.name);
+            gmBox.querySelectorAll('[data-atk]').forEach(b => b.onclick = () => {
+              const a = n.atks[+b.dataset.atk];
+              if (!target) { OBR.notification.show('Escolha o alvo primeiro.', 'WARNING'); return; }
+              target.attackerName = n.name;
+              if (!window.__ngGate()) return;
+              const d20 = 1 + Math.floor(Math.random() * 20), total = d20 + a.b;
+              let dmg = rollDiceExpr(a.d);
+              if (d20 === 20) dmg += (a.d.match(/\d+d\d+/g) || []).reduce((s, x) => s + rollDiceExpr(x), 0); // crítico: dobra só os dados
+              window.__ngResolve(total, d20, dmg, a.n);
+              OBR.notification.show(`${n.name} — ${a.n}: acerto ${total} (d20: ${d20}). ${result}`, 'INFO');
+            });
+          };
+          cbBtn.onclick = async () => { cbOpen = !cbOpen; gmOpen = false; await readTokens(); drawCB(); drawGM(); };
+          gmBtn.onclick = async () => { gmOpen = !gmOpen; cbOpen = false; await readTokens(); drawCB(); drawGM(); };
+          const refresh = async () => { await readTokens(); if (!(document.activeElement && (cbBox.contains(document.activeElement) || gmBox.contains(document.activeElement)) && /INPUT|SELECT/.test(document.activeElement.tagName))) { drawCB(); drawGM(); } };
+          try { OBR.scene.items.onChange(refresh); } catch (e) { }
+          OBR.broadcast.onMessage(CB, ev => {
+            const m = ev.data || {};
+            if (m.type === 'defres' && m.to === myId && target && m.rid === target.rid) {
+              target.choice = m.choice; target.value = m.value; target.used = false;
+              OBR.notification.show(`${target.name} escolheu ${m.choice === 'def' ? 'Defesa' : 'Esquiva'}. Pode atacar!`, 'SUCCESS');
+              drawCB();
+            }
+          });
+          // Publica minha Defesa/Esquiva para a janela de escolha e aplica dano recebido
+          const publish = () => { try { localStorage.setItem(MEK, JSON.stringify(window.__ngStats())); } catch (e) { } };
+          const applyDmg = () => {
+            try {
+              const L = JSON.parse(localStorage.getItem(DMGK) || '[]');
+              if (!L.length) return;
+              localStorage.setItem(DMGK, '[]');
+              L.forEach(x => window.__ngTakeDamage(x.amount));
+              publish();
+            } catch (e) { }
+          };
+          publish(); applyDmg(); setInterval(publish, 2000);
+          window.addEventListener('storage', ev => { if (ev.key === DMGK) applyDmg(); });
+          await readTokens();
         });
       }
     } catch (e) { /* fora do Owlbear ou sem internet: a ficha funciona normalmente */ }
