@@ -7172,16 +7172,24 @@
             cbBtn.textContent = target ? `🎯 ${target.name.slice(0, 14)}` : '🎯 Alvo';
             cbBox.style.display = cbOpen ? 'block' : 'none';
             if (!cbOpen) return;
-            const status = !target ? 'Sem alvo: os ataques rolam como antes.'
+            const status = !target ? ''
               : target.choice ? `<b style="color:#86efac">${esc(target.name)} escolheu ${target.choice === 'def' ? 'Defesa' : 'Esquiva'}. Pode atacar!</b>`
                 : target.used ? 'Ataque resolvido. Para atacar de novo, peça a defesa.' : `⏳ Esperando ${esc(target.name)} escolher...`;
-            cbBox.innerHTML = `<b style="color:#f3dfa0">🎯 Alvo</b>
-              <select id="cbSel" style="${IS}"><option value="">— sem alvo —</option>${tokens.map(t => `<option value="${esc(t.id)}" ${target && target.id === t.id ? 'selected' : ''}>${esc(t.name)}${t.kind === 'npc' ? ' (criatura)' : ''}</option>`).join('')}</select>
-              <div style="margin:6px 0">${status}</div>${result ? `<div style="margin:6px 0;font-weight:700">${esc(result)}</div>` : ''}
-              ${target ? `<button id="cbAsk" style="${BS}">🔁 Pedir defesa de novo</button>` : ''}
-              <div style="border-top:1px solid #3a2f1d;margin-top:8px;padding-top:8px"><button id="cbLink" style="${BS}">🔗 O token selecionado é o meu</button></div>`;
-            cbBox.querySelector('#cbSel').onchange = e => pick(e.target.value);
+            const big = `${BS};display:block;width:100%;text-align:left;font-size:13px;padding:9px;margin-top:5px`;
+            const others = tokens.filter(t => !(t.kind === 'pc' && t.playerId === myId));
+            const step = t => `<div style="color:#a69e8e;font-size:11px;margin-top:8px">${t}</div>`;
+            cbBox.innerHTML = `<b style="color:#f3dfa0;font-size:13px">🎯 Alvo</b>` + (target
+              ? `<div style="margin-top:6px;font-size:13px">Alvo: <b>${esc(target.name)}</b></div>
+                 <div style="margin:6px 0">${status}</div>${result ? `<div style="margin:6px 0;font-weight:700">${esc(result)}</div>` : ''}
+                 ${step(target.choice ? 'Agora toque em <b>Atacar</b> na sua arma ou conjure a magia.' : 'O alvo precisa escolher antes de você atacar.')}
+                 <button id="cbAsk" style="${big}">🔁 Pedir defesa de novo</button>
+                 <button id="cbDel" style="${big};color:#fda4af;border-color:#7f1d1d">✖ Tirar alvo</button>`
+              : `${step('Toque em quem você quer atacar (não precisa selecionar no mapa):')}
+                 ${others.map(t => `<button data-tg="${esc(t.id)}" style="${big}">${t.kind === 'npc' ? '👹' : '🧝'} ${esc(t.name)}</button>`).join('') || '<div style="margin-top:6px">Ninguém na lista ainda. O mestre coloca as criaturas e cada jogador vincula o próprio token.</div>'}`)
+              + `<div style="border-top:1px solid #3a2f1d;margin-top:8px;padding-top:4px">${step('Só na primeira vez: selecione o SEU token no mapa e toque abaixo.')}<button id="cbLink" style="${BS};margin-top:5px">🔗 O token selecionado é o meu</button></div>`;
+            cbBox.querySelectorAll('[data-tg]').forEach(b => b.onclick = () => pick(b.dataset.tg));
             const a = cbBox.querySelector('#cbAsk'); if (a) a.onclick = () => { target.used = false; result = ''; ask(); };
+            const x = cbBox.querySelector('#cbDel'); if (x) x.onclick = () => { target = null; result = ''; drawCB(); drawGM(); };
             cbBox.querySelector('#cbLink').onclick = async () => {
               const sel = await OBR.player.getSelection();
               if (!sel || sel.length !== 1) { OBR.notification.show('Selecione só o seu token no mapa e toque de novo.', 'WARNING'); return; }
@@ -7223,7 +7231,7 @@
               <select id="gmSel" style="${IS}"><option value="">— escolha —</option>${npcs.map(t => `<option value="${esc(t.id)}" ${t.id === gmSel ? 'selected' : ''}>${esc(t.name)} — HP ${t.hp}/${t.maxHp}</option>`).join('')}</select></div>
               ${n ? `<div>HP <b>${n.hp}/${n.maxHp}</b> • Defesa ${n.def} • Esquiva ${n.dodge}</div>
                 <div style="margin:5px 0">${[-5, -1, 1, 5].map(v => `<button data-hp="${v}" style="${BS};margin-right:4px">${v > 0 ? '+' : ''}${v}</button>`).join('')}</div>
-                <div>Atacar:</div><select id="gmTgt" style="${IS}"><option value="">— escolha o alvo —</option>${tokens.filter(t => t.id !== n.id).map(t => `<option value="${esc(t.id)}" ${target && target.id === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>
+                <button id="gmDel" style="${BS};margin-bottom:6px;color:#fda4af;border-color:#7f1d1d">🗑️ Tirar criatura do token</button><div>Atacar:</div><select id="gmTgt" style="${IS}"><option value="">— escolha o alvo —</option>${tokens.filter(t => t.id !== n.id).map(t => `<option value="${esc(t.id)}" ${target && target.id === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select>
                 ${(n.atks || []).map((a, i) => `<button data-atk="${i}" style="${BS};display:block;width:100%;margin-top:4px;text-align:left">⚔️ ${esc(a.n)} (+${a.b}, ${esc(a.d)})</button>`).join('')}` : ''}`;
             const $ = q => gmBox.querySelector(q);
             $('#gmPut').onclick = () => placeNpc(MONSTERS[+$('#gmMon').value]);
@@ -7235,6 +7243,11 @@
             };
             $('#gmSel').onchange = e => { gmSel = e.target.value; drawGM(); };
             gmBox.querySelectorAll('[data-hp]').forEach(b => b.onclick = () => setNpc(n.id, x => { x.hp = Math.max(0, Math.min(x.maxHp, x.hp + +b.dataset.hp)); }));
+            const del = $('#gmDel'); if (del) del.onclick = async () => {
+              await OBR.scene.items.updateItems([n.id], L => L.forEach(i => { delete i.metadata[LINK]; }));
+              if (target && target.id === n.id) target = null;
+              gmSel = ''; await refresh();
+            };
             const tg = $('#gmTgt'); if (tg) tg.onchange = e => pick(e.target.value, n.name);
             gmBox.querySelectorAll('[data-atk]').forEach(b => b.onclick = () => {
               const a = n.atks[+b.dataset.atk];
